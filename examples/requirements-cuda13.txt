@@ -1,0 +1,5 @@
+# As requirements.txt, with the CUDA 13 build of JAX (NVIDIA driver with CUDA >= 13;
+# see "CUDA Version" in nvidia-smi). For other hardware, see
+# https://docs.jax.dev/en/latest/installation.html and keep the JAX version below.
+-r requirements.txt
+jax[cuda13]==0.10.2

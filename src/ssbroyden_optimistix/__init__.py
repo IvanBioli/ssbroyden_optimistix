@@ -2,7 +2,9 @@
 
 Provides BFGS, DFP, L-BFGS and the self-scaling Broyden family (SSBroyden, Broyden,
 SSBFGS, SSDFP), with a strong-Wolfe "Zoom" line search by default, built on Optimistix'
-public API.
+public API. The subpackage :mod:`ssbroyden_optimistix.sciml` adds building blocks for
+scientific machine learning (least-squares problems, PINNs, DeepONets, latent dynamics
+networks), and :mod:`ssbroyden_optimistix.contrib` a training loop.
 """
 
 import os as _os
@@ -30,7 +32,7 @@ from ._ssbroyden import (  # noqa: E402
 )
 from ._zoom import Zoom  # noqa: E402
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "AbstractBFGS",

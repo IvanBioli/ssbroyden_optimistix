@@ -1,0 +1,15 @@
+# Conda environment for the examples, with the versions of requirements.txt (CPU JAX).
+#   conda env create -f examples/environment.yml        # from the package folder
+#   conda activate ssbroyden-examples
+#   pip install -r examples/requirements-cuda13.txt     # NVIDIA GPU: CUDA build of JAX
+#   pip install -e . --no-deps
+# Without conda (venv, optionally with pyenv for Python 3.11): see the README,
+# "Reproducing the examples".
+name: ssbroyden-examples
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -r requirements.txt

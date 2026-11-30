@@ -113,7 +113,7 @@ def _pairs():
     O = ORACLE
     return {
         "bfgs": (
-            sso.BFGS(rtol=0.0, atol=0.0),
+            sso.BFGS(rtol=0.0, atol=0.0, search=sso.Zoom(initial_guess_strategy="keep")),
             O.BFGS(rtol=0.0, atol=0.0, search=O.Zoom()),
         ),
         "bfgs_increase": (
@@ -125,11 +125,13 @@ def _pairs():
             ),
         ),
         "lbfgs": (
-            sso.LBFGS(rtol=0.0, atol=0.0, history_length=500),
+            sso.LBFGS(rtol=0.0, atol=0.0, history_length=500, search=sso.Zoom(initial_guess_strategy="keep")),
             O.LBFGS(rtol=0.0, atol=0.0, search=O.Zoom(), history_length=500),
         ),
         "ssbroyden": (
-            sso.SSBroyden(rtol=0.0, atol=0.0, alpha="search", initial_scaling=False),
+            sso.SSBroyden(
+                rtol=0.0, atol=0.0, alpha="search", initial_scaling=False, search=sso.Zoom(initial_guess_strategy="keep")
+            ),
             O.SSBroyden(rtol=0.0, atol=0.0, search=O.Zoom()),
         ),
     }

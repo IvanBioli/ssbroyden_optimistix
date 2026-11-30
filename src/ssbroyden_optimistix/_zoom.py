@@ -242,7 +242,7 @@ class Zoom(AbstractSearch[Y, _FnInfo, FunctionInfo.EvalGrad, ZoomState]):
     c3: float | None = 1e-6
     max_stepsize: float = 1.0
     increase_factor: float = 1.5
-    initial_guess_strategy: str = "keep"
+    initial_guess_strategy: str = "one"
     min_interval_length: float = 1e-6
     min_stepsize: float = 1e-6
     line_search_max_steps: int = 30
@@ -892,8 +892,8 @@ class Zoom(AbstractSearch[Y, _FnInfo, FunctionInfo.EvalGrad, ZoomState]):
             accepted final stepsize
         If we failed on the current iteration:
             - if the safe stepsize is useful, replace the stepsize with that
-            - propose the (hopefully safe) stepsize to be accepted in the next
-            iteration by _safe_step
+            - otherwise (no stepsize satisfied the decrease condition) use stepsize 0
+            - propose that stepsize to be accepted in the next iteration by _safe_step
         """
         if not isinstance(f_info, _FnInfo):
             raise ValueError(
@@ -959,12 +959,24 @@ class Zoom(AbstractSearch[Y, _FnInfo, FunctionInfo.EvalGrad, ZoomState]):
             proposed_stepsize,
         )
 
-        # TODO what if we fail and the safe stepsize is not valid?
-        # Maybe don't return RESULTS.successful?
+        # If we failed and no stepsize satisfied the decrease condition, fall back to
+        # stepsize 0: the next iteration accepts y_eval = y (_safe_step), so the iterate
+        # does not move, as in optax. Proposing the next trial stepsize instead would
+        # have it accepted without checking any condition, and the loss could increase.
+        # The quasi-Newton updates skip the step (zero curvature), so the next search
+        # starts again from y.
+        stay = ~accept & state.failed & (state.safe_stepsize <= 0.0)
+        new_stepsize, new_point, new_slope = tree_where(
+            stay,
+            (jnp.zeros_like(state.stepsize), state.init_point, state.slope_init),
+            (new_stepsize, new_point, new_slope),
+        )
+        proposed_stepsize = jnp.where(stay, 0.0, proposed_stepsize)
+
         if "failed" in self.verbose:
             _cond_print(
-                ~accept & state.failed & (state.safe_stepsize <= 0.0),
-                "Failed and safe stepsize is invalid.",
+                stay,
+                "Failed and no stepsize satisfies the decrease condition: stepsize 0.",
             )
             _cond_print(
                 ~accept & state.failed & (state.safe_stepsize > 0.0),
@@ -1008,8 +1020,9 @@ Zoom.__init__.__doc__ = """**Arguments:**
     - `initial_guess_strategy`: Method for initializing the starting stepsize for the
         next linesearch based on the current one's final accepted stepsize.
         Possible values are:
-          - "one": initialize to 1.0
-          - "keep": use the final stepsize.
+          - "one": initialize to 1.0 (default since version 0.2; the unit step of
+            quasi-Newton methods);
+          - "keep": use the final stepsize (default before version 0.2).
           - "increase": increase by `increase_factor`.
     - `min_interval_length`: Stop zooming the interval's length in falls below this.
     - `min_stepsize`: If the initial stepsize would be smaller than this smallest

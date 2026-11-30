@@ -4,12 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ssbroyden-optimistix"
-version = "0.1.1"
-description = "Self-scaling Broyden, BFGS, DFP and L-BFGS with a Zoom line search for Optimistix"
+version = "0.2.0"
+description = "Self-scaled Broyden, BFGS, DFP and L-BFGS with a Zoom line search for Optimistix, with building blocks for scientific machine learning"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Ivan Bioli" }, { name = "Mikel Mendibe" }]
+keywords = ["quasi-Newton", "SSBroyden", "BFGS", "optimization", "JAX", "Optimistix", "scientific machine learning", "PINNs", "operator learning"]
 dependencies = ["jax", "equinox", "lineax", "optimistix>=0.0.11,<0.2", "jaxtyping"]
 
 [project.urls]
@@ -17,10 +18,12 @@ Repository = "https://github.com/IvanBioli/ssbroyden_optimistix"
 Paper = "https://arxiv.org/abs/2603.10599"
 
 [project.optional-dependencies]
-test = ["pytest"]
+ngd = ["randngd>=0.1.1,<0.2"]
+test = ["pytest", "optax>=0.2.4"]
+examples = ["optax>=0.2.4", "matplotlib", "scipy"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ssbroyden_optimistix"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "example.py", "README.md", "LICENSE", "CITATION.cff"]
+include = ["src", "tests", "examples", "README.md", "LICENSE.txt", "CITATION.cff", "CHANGELOG.md"]

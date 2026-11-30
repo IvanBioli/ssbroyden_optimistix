@@ -1,0 +1,17 @@
+# Environment used for the results of the examples (and the paper): exact versions.
+# CPU build of JAX; for an NVIDIA GPU use requirements-cuda13.txt instead.
+# Then install this package without its dependencies: pip install -e .. --no-deps
+# Keep these pins equal to the environment the results were made with (the result
+# files record it), and within the ranges of ../pyproject.toml.
+jax==0.10.2
+jaxlib==0.10.2
+equinox==0.13.8
+lineax==0.1.1
+optimistix==0.1.0
+jaxtyping==0.3.11
+optax==0.2.8
+numpy==2.4.6
+scipy==1.17.1
+matplotlib==3.11.2
+randngd==0.1.1
+pytest==9.2.0

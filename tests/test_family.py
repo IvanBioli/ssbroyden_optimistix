@@ -181,7 +181,7 @@ def test_alpha_search_matches_geometric_under_keep(problem):
     sols = [
         optx.minimise(
             fn,
-            sso.SSBroyden(0.0, 0.0, alpha=a),
+            sso.SSBroyden(0.0, 0.0, alpha=a, search=sso.Zoom(initial_guess_strategy="keep")),
             y0,
             args=args,
             max_steps=10,

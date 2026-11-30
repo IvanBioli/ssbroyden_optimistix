@@ -27,7 +27,13 @@ jobs:
             https://github.com/IvanBioli/optimistix.git oracle \
             && echo "OPTX_ORACLE_PATH=$PWD/oracle/optimistix" >> "$GITHUB_ENV" \
             || echo "oracle tag not available; oracle tests will be skipped"
-      - name: Test
+      - name: Test (without randngd; its interoperability tests are skipped)
         env:
           JAX_ENABLE_X64: "1"
         run: pytest -q tests
+      - name: Test interoperability with randngd
+        env:
+          JAX_ENABLE_X64: "1"
+        run: |
+          pip install -e ".[test,ngd]" "optimistix==${{ matrix.optimistix }}"
+          pytest -q tests/test_randngd_interop.py

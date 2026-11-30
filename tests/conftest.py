@@ -2,6 +2,8 @@ import os
 import sys
 
 os.environ.setdefault("JAX_ENABLE_X64", "1")
+# The tolerances and bitwise comparisons are for the CPU backend.
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
 # Bitwise comparisons need reproducible CPU reductions (single-threaded Eigen).
 os.environ.setdefault(
     "XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
