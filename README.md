@@ -335,8 +335,8 @@ If you use this package, please cite the technical note:
 }
 ```
 
-The code is archived on Zenodo: version 0.1.0 is
-[doi:10.5281/zenodo.23297645](https://doi.org/10.5281/zenodo.23297645); all versions:
+The code is archived on Zenodo: version 0.2.0 is
+[doi:10.5281/zenodo.24686178](https://doi.org/10.5281/zenodo.24686178); all versions:
 [doi:10.5281/zenodo.23297644](https://doi.org/10.5281/zenodo.23297644).
 
 <details>
