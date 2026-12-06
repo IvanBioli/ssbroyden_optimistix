@@ -422,8 +422,8 @@ If you use this package, please cite the paper:
 }
 ```
 
-The code is archived on Zenodo: version 0.2.0 is
-[doi:10.5281/zenodo.24686178](https://doi.org/10.5281/zenodo.24686178); all versions:
+The code is archived on Zenodo: version 0.2.1 is
+[doi:10.5281/zenodo.24900587](https://doi.org/10.5281/zenodo.24900587); all versions:
 [doi:10.5281/zenodo.23297644](https://doi.org/10.5281/zenodo.23297644).
 
 <details>

@@ -8,6 +8,9 @@ license: Apache-2.0
 repository-code: "https://github.com/IvanBioli/ssbroyden_optimistix"
 identifiers:
   - type: doi
+    value: "10.5281/zenodo.24900587"
+    description: "Zenodo, version 0.2.1"
+  - type: doi
     value: "10.5281/zenodo.23297644"
     description: "Zenodo, all versions"
 authors:
