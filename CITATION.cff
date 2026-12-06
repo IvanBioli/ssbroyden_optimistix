@@ -1,14 +1,12 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the technical note below."
+message: "If you use this software, please cite the paper below."
 title: "ssbroyden-optimistix: self-scaled Broyden quasi-Newton methods for Optimistix"
 type: software
-version: 0.2.0
+version: 0.2.1
+date-released: "2026-12-06"
 license: Apache-2.0
 repository-code: "https://github.com/IvanBioli/ssbroyden_optimistix"
 identifiers:
-  - type: doi
-    value: "10.5281/zenodo.24686178"
-    description: "Zenodo, version 0.2.0"
   - type: doi
     value: "10.5281/zenodo.23297644"
     description: "Zenodo, all versions"
@@ -22,12 +20,16 @@ authors:
     affiliation: "TECNALIA, Basque Research & Technology Alliance (BRTA), 48160 Derio, Spain"
 preferred-citation:
   type: article
-  title: "Self-Scaled Broyden Family of Quasi-Newton Methods in JAX"
+  title: "ssbroyden-optimistix: A package for the self-scaled Broyden family of quasi-Newton methods in JAX, for scientific machine learning"
   authors:
     - family-names: Bioli
       given-names: Ivan
     - family-names: Mendibe Abarrategi
       given-names: Mikel
+    - family-names: Del Ser
+      given-names: Javier
+    - family-names: Sangalli
+      given-names: Giancarlo
   year: 2026
   doi: "10.48550/arXiv.2603.10599"
   url: "https://arxiv.org/abs/2603.10599"

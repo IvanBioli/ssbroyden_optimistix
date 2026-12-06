@@ -3,9 +3,15 @@
 Each problem is a sum of squares f(x) = sum_i f_i(x)^2, minimised from the standard
 starting point of the paper. A run stops at the first accepted iterate with
 ||grad f||_inf <= 1e-6, or after 10,000 accepted iterations.
-The solvers of this package (Zoom line search) are compared with the BFGS of
-Optimistix (backtracking Armijo line search). Small problems run fastest on the CPU,
-so this script uses it.
+The solvers of this package (Zoom line search) are compared with the BFGS and L-BFGS
+of Optimistix (backtracking Armijo line search). On the problems in SCALE_FIRST_STEP the
+Zoom searches use `scale_first_step=True`: there the gradient at the starting point is
+so large (about 1e14 for Variably dimensioned) that the first search, starting from the
+unit step, finds no decrease within its 30 trials. On the problems in ARMIJO the
+solvers of this package use the backtracking Armijo search of Optimistix instead of
+Zoom: with Zoom they stop there at a stationary point with a larger value of f than
+the one the Armijo search leads to. Small problems run fastest on the CPU, so this
+script uses it.
 
     python examples/test_functions.py        # results/test_functions.json
     python examples/test_functions.py --quick
@@ -22,7 +28,7 @@ import optimistix as optx  # noqa: E402
 import ssbroyden_optimistix as sso  # noqa: E402
 from ssbroyden_optimistix.contrib import run  # noqa: E402
 
-from _common import parser, save, zoom  # noqa: E402
+from _common import parser, save  # noqa: E402
 
 
 def ext_rosenbrock(x):
@@ -98,12 +104,19 @@ PROBLEMS = [  # name, residuals, n
     ("Discrete boundary value", discrete_bvp, 100),
 ]
 
-SOLVERS = {
-    "SSBroyden": lambda: sso.SSBroyden(rtol=0.0, atol=0.0, search=zoom()),
-    "SSBFGS": lambda: sso.SSBFGS(rtol=0.0, atol=0.0, search=zoom()),
-    "BFGS": lambda: sso.BFGS(rtol=0.0, atol=0.0, search=zoom()),
-    "L-BFGS": lambda: sso.LBFGS(rtol=0.0, atol=0.0, history_length=10, search=zoom()),
-    "BFGS (Optimistix)": lambda: optx.BFGS(rtol=0.0, atol=0.0),
+# Problems on which the Zoom searches scale the first trial step by 1 / ||grad f(x0)||.
+SCALE_FIRST_STEP = {"Variably dimensioned"}
+
+# Problems on which the solvers of this package use optx.BacktrackingArmijo().
+ARMIJO = {"Broyden tridiagonal"}
+
+SOLVERS = {  # name -> solver, given the line search of this package's solvers
+    "SSBroyden": lambda s: sso.SSBroyden(rtol=0.0, atol=0.0, search=s),
+    "SSBFGS": lambda s: sso.SSBFGS(rtol=0.0, atol=0.0, search=s),
+    "BFGS": lambda s: sso.BFGS(rtol=0.0, atol=0.0, search=s),
+    "L-BFGS": lambda s: sso.LBFGS(rtol=0.0, atol=0.0, history_length=10, search=s),
+    "BFGS (Optimistix)": lambda s: optx.BFGS(rtol=0.0, atol=0.0),
+    "L-BFGS (Optimistix)": lambda s: optx.LBFGS(rtol=0.0, atol=0.0, history_length=10),
 }
 
 if __name__ == "__main__":
@@ -115,12 +128,19 @@ if __name__ == "__main__":
         grad = jax.jit(jax.grad(f))
         x0 = x0_of(name, n)
         tol = 1e-6
-        results[name] = {"n": n, "f0": float(f(x0)), "tol": tol, "solvers": {}}
+        scaled = name in SCALE_FIRST_STEP
+        armijo = name in ARMIJO
+        if armijo:
+            search = optx.BacktrackingArmijo()
+        else:
+            search = sso.Zoom(initial_guess_strategy="one", scale_first_step=scaled)
+        results[name] = {"n": n, "f0": float(f(x0)), "tol": tol,
+                         "scale_first_step": scaled, "armijo": armijo, "solvers": {}}
         for sname, make in SOLVERS.items():
             def stop(it, x, state, loss):
                 return bool(jnp.max(jnp.abs(grad(x))) <= tol)
 
-            r = run(make(), f, x0, maxiter=maxiter, callback=stop, max_time=args.max_time)
+            r = run(make(search), f, x0, maxiter=maxiter, callback=stop, max_time=args.max_time)
             ok = r.stop_reason == "callback"
             results[name]["solvers"][sname] = {
                 "converged": ok, "num_iters": r.num_iters, "num_steps": r.num_steps,

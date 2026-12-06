@@ -11,8 +11,9 @@ for training, the weight regularisation (4.7e-3 times the mean squared weight) a
 the split (samples 0-99 for training, 100-199 for validation, 200-399 for testing)
 follow the JAX port of that test case; Adam runs 1,000 iterations with learning rate
 1e-2 before the quasi-Newton stage, as there. Every method runs for the whole budget;
-the errors reported (make_figures.py) are those of the logged parameters with the
-lowest validation NRMSE (on all 101 points, as the test error; the reference script
+the errors reported (make_figures.py) are those of the logged parameters selected by
+the validation NRMSE (_select.py: the lowest maximum over the point and the 5 logs on
+each side; on all 101 points, as the test error; the reference script
 evaluates its validation loss on 20 random points per sample and time).
 
 The 800 data files are read from the 7.6 GB Zenodo archive with HTTP range requests
@@ -33,7 +34,7 @@ import numpy as np
 import ssbroyden_optimistix  # noqa: F401  (enables float64)
 from ssbroyden_optimistix import sciml
 
-from _common import LDNET_METHODS, benchmark, neural_methods, parser, save
+from _common import benchmark, neural_methods, parser, save
 from _zenodo import fetch_many
 
 SHA256 = "e1945caa4cd5034edf6dd6886f1101342475d8a22f87d284cfcd628d6d750a94"  # sha256 of the concatenated sha256 of the data files, in order
@@ -140,7 +141,7 @@ def metrics(q):
     return {f"{k}_nrmse": nrmse(q, *v) for k, v in sets.items()}
 
 
-methods = neural_methods(adam_lr=1e-2, adam_iters=1000, names=LDNET_METHODS)
+methods = neural_methods(adam_lr=1e-2, adam_iters=1000, names=args.methods)
 results = benchmark(methods, problem.loss, params0, max_time=max_time,
                     log_every=1 if args.quick else 50, metrics=metrics, only=args.methods, select="val_nrmse")
 save("ldnet_ap", {

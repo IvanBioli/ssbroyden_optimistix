@@ -13,7 +13,8 @@ drives ``step`` from Python instead, so that
 :func:`run` works with any ``optimistix.AbstractMinimiser``: the solvers of this
 package, those of Optimistix, Optax optimisers wrapped in ``optimistix.OptaxMinimiser``
 (where every step counts as accepted), and other packages built on Optimistix.
-:func:`run_stages` chains several solvers, e.g. Adam followed by a quasi-Newton method.
+:func:`run_stages` chains several solvers, e.g. Adam followed by a quasi-Newton method;
+a callback can end a stage early by returning :data:`NEXT_STAGE`.
 :class:`ValidationStopping` is a callback for early stopping on a validation loss.
 """
 
@@ -30,6 +31,11 @@ import numpy as np
 import optimistix
 
 from ._zoom import ZoomState
+
+#: Return value of a callback that ends the current stage of :func:`run_stages` (the
+#: next solver starts from the current parameters); :func:`run` stops with
+#: ``stop_reason == "next_stage"``.
+NEXT_STAGE = "next_stage"
 
 
 @dataclass
@@ -116,8 +122,10 @@ def run(
     """Minimise ``loss_fn(params) -> scalar`` with ``solver`` for ``maxiter`` accepted steps.
 
     - ``callback(iteration, params, state, loss)`` is called after every accepted
-      step; returning ``True`` stops the loop. ``iteration`` counts accepted steps
-      (across stages in :func:`run_stages`). See :class:`ValidationStopping`.
+      step; returning ``True`` stops the loop, returning :data:`NEXT_STAGE` stops it
+      with ``stop_reason == "next_stage"`` (in :func:`run_stages`: hands over to the
+      next solver). ``iteration`` counts accepted steps (across stages in
+      :func:`run_stages`). See :class:`ValidationStopping`.
     - ``max_time``: budget of wall-clock seconds, measured around the solver steps
       only (compilation, logging and callbacks excluded).
     - ``log_every``: log the loss and ``metrics(params)`` in ``result.history`` every
@@ -139,7 +147,8 @@ def run(
     The loop also stops when the solver terminates or when the logged loss is not
     finite. ``result.stop_reason`` is one of ``"maxiter"``, ``"max_time"``,
     ``"converged"``, ``"solver"`` (the solver stopped with an error, see
-    ``result.result``), ``"linesearch_failed"``, ``"callback"`` or ``"nonfinite"``.
+    ``result.result``), ``"linesearch_failed"``, ``"callback"``, ``"next_stage"`` or
+    ``"nonfinite"``.
     ``result.failed_searches`` counts the Zoom line searches that ended without
     satisfying the strong Wolfe conditions, and ``result.stalled_searches`` those of
     them in which no step decreased the loss.
@@ -235,7 +244,11 @@ def run(
                     break
             if callback is not None:
                 loss = float(loss_jit(params))
-                if callback(it0 + num_iters, params, state, loss):
+                signal = callback(it0 + num_iters, params, state, loss)
+                if isinstance(signal, str) and signal == NEXT_STAGE:
+                    stop_reason = "next_stage"
+                    break
+                if signal:
                     stop_reason = "callback"
                     break
 
@@ -267,9 +280,11 @@ def run_stages(
     the solver is not carried over. Iterations, steps and times in the history are
     cumulative, ``history.stage`` tells the stage of each entry, and ``max_time`` is
     the budget of the whole sequence. Other keyword arguments go to :func:`run`. A
-    stage that converges, or whose line search fails (``"linesearch_failed"``), hands
-    over to the next one; the sequence stops early when a stage stops because of
-    ``max_time``, a callback or a non-finite loss. ``failed_searches`` and
+    stage that converges, whose line search fails (``"linesearch_failed"``), or whose
+    callback returns :data:`NEXT_STAGE` hands over to the next one, so a stage can end
+    on any criterion (e.g. a stagnating loss, or a signal from outside the program)
+    instead of a number of iterations; the sequence stops early when a stage stops
+    because of ``max_time``, a callback returning ``True`` or a non-finite loss. ``failed_searches`` and
     ``stalled_searches`` are summed over the stages.
     """
     hist = History()

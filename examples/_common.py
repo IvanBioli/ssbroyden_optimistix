@@ -8,12 +8,12 @@ import time
 from importlib.metadata import version
 
 import jax
-import numpy as np
 import optax
 import optimistix as optx
 
 import ssbroyden_optimistix as sso
 from ssbroyden_optimistix.contrib import run_stages
+from _select import WINDOW, select_index
 
 RESULTS = os.environ.get(
     "SSB_RESULTS_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "results"))
@@ -45,10 +45,17 @@ def adam(learning_rate):
     return optx.OptaxMinimiser(optax.adam(learning_rate), rtol=0.0, atol=0.0)
 
 
+# The methods run by default on the neural-network examples: Adam alone, and the three
+# quasi-Newton methods after Adam. The quasi-Newton methods from the initial parameters
+# ("SSBroyden", "BFGS", "L-BFGS") are still available with --methods NAME.
+NEURAL_METHODS = ["Adam", "Adam + L-BFGS", "Adam + BFGS", "Adam + SSBroyden"]
+
+
 def neural_methods(adam_lr, adam_iters, maxiter=10**7, names=None):
     """The methods compared on neural-network problems: (name -> stages).
 
-    `names` selects a subset (default: all seven)."""
+    `names` selects a subset of the seven (default: NEURAL_METHODS); names that are not
+    among them (e.g. "NGD (randngd)", added by the PINN examples) are ignored here."""
     lbfgs = sso.LBFGS(rtol=0.0, atol=0.0, history_length=10, search=zoom())
     bfgs = sso.BFGS(rtol=0.0, atol=0.0, search=zoom())
     ssb = sso.SSBroyden(rtol=0.0, atol=0.0, search=zoom())
@@ -62,14 +69,8 @@ def neural_methods(adam_lr, adam_iters, maxiter=10**7, names=None):
         "Adam + SSBroyden": [(adam(adam_lr), adam_iters), (ssb, maxiter)],
     }
     if names is None:
-        names = list(methods)
-    return {n: methods[n] for n in names}
-
-
-# LDNet examples: the three quasi-Newton methods from the initial parameters and after
-# Adam (no Adam alone).
-LDNET_METHODS = ["L-BFGS", "Adam + L-BFGS", "BFGS", "Adam + BFGS", "SSBroyden",
-                 "Adam + SSBroyden"]
+        names = NEURAL_METHODS
+    return {n: methods[n] for n in methods if n in names}
 
 
 def benchmark(methods, loss, params0, *, max_time, log_every, metrics=None, verbose=True,
@@ -79,8 +80,9 @@ def benchmark(methods, loss, params0, *, max_time, log_every, metrics=None, verb
 
     `select`: key of a validation metric returned by `metrics`. Every method still runs
     for the whole budget; the result also records, as "selected", the logged point
-    with the lowest value of that metric (iteration, time, metrics), whose parameters
-    are those reported (make_figures.py computes the same from the history)."""
+    chosen by that metric (_select.select_index: the lowest maximum over the point and
+    the WINDOW logs on each side), whose parameters are those reported (make_figures.py
+    computes the same from the history)."""
     if only is not None:
         unknown = [n for n in only if n not in methods]
         if unknown:
@@ -109,9 +111,8 @@ def benchmark(methods, loss, params0, *, max_time, log_every, metrics=None, verb
         }
         if select is not None:
             h = res.history
-            v = np.array([m[select] for m in h.metrics], dtype=float)
-            k = int(np.argmin(np.where(np.isfinite(v), v, np.inf)))
-            out[name]["selected"] = {"by": select, "iteration": h.iteration[k],
+            k = select_index([m[select] for m in h.metrics])
+            out[name]["selected"] = {"by": select, "window": WINDOW, "iteration": h.iteration[k],
                                      "time": h.time[k], "metrics": h.metrics[k]}
         if verbose:
             m = " ".join(f"{k} {v:.3e}" for k, v in res.history.metrics[-1].items())
@@ -121,7 +122,7 @@ def benchmark(methods, loss, params0, *, max_time, log_every, metrics=None, verb
             if select is not None:
                 sel = out[name]["selected"]
                 m = " ".join(f"{k} {v:.3e}" for k, v in sel["metrics"].items())
-                print(f"    lowest {select} at iteration {sel['iteration']}: {m}")
+                print(f"    selected by {select} (window {WINDOW}) at iteration {sel['iteration']}: {m}")
     return out
 
 

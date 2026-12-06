@@ -6,7 +6,7 @@ import optimistix as optx
 import pytest
 
 import ssbroyden_optimistix as sso
-from ssbroyden_optimistix.contrib import ValidationStopping, run, run_stages
+from ssbroyden_optimistix.contrib import NEXT_STAGE, ValidationStopping, run, run_stages
 
 
 def rosenbrock(y):
@@ -158,3 +158,30 @@ def test_validation_stopping_arguments():
         ValidationStopping(jnp.sum, max_ratio=0.5)
     with pytest.raises(ValueError):
         ValidationStopping(jnp.sum, every=0)
+
+
+def test_callback_next_stage_hands_over():
+    """A callback returning NEXT_STAGE ends only the current stage: Adam stops when the
+    loss falls below a threshold, and SSBroyden continues from there."""
+    adam = optx.OptaxMinimiser(optax.adam(1e-2), rtol=0.0, atol=0.0)
+    ssb = sso.SSBroyden(rtol=0.0, atol=0.0)
+    switched = []
+
+    def cb(it, params, state, loss):
+        if not switched and loss < 3.0:
+            switched.append(it)
+            return NEXT_STAGE
+        return False
+
+    res = run_stages([(adam, 10**4), (ssb, 30)], rosenbrock, Y0, callback=cb, log_every=1)
+    h = res.history
+    n0 = switched[0]
+    assert 0 < n0 < 10**4
+    assert h.stage.count(0) == n0 + 1 and h.stage.count(1) == 30
+    assert h.loss[n0] < 3.0 <= h.loss[n0 - 1]
+    assert res.num_iters == n0 + 30 and res.stop_reason == "maxiter"
+    # run alone reports the signal; True still stops the whole sequence
+    one = run(adam, rosenbrock, Y0, maxiter=10**4, callback=lambda *a: NEXT_STAGE)
+    assert one.stop_reason == "next_stage" and one.num_iters == 1
+    both = run_stages([(adam, 10**4), (ssb, 30)], rosenbrock, Y0, callback=lambda *a: True)
+    assert both.stop_reason == "callback" and both.num_iters == 1

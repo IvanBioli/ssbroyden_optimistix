@@ -6,7 +6,10 @@
 # (optimistix PR #177, commit 589cde6; interpolation code adapted from Optax and
 # JAXopt, Apache-2.0).
 # Changes: imports rewritten to Optimistix' public API and the
-# `info_needed_at_y_eval` attribute (proposed in optimistix#232).
+# `info_needed_at_y_eval` attribute (proposed in optimistix#232); default
+# `initial_guess_strategy="one"` (version 0.2); step size 0 after a search that fails
+# with no step satisfying the decrease condition (version 0.2); option
+# `scale_first_step`.
 
 import functools as ft
 from typing import ClassVar, Generic, TypeAlias
@@ -247,6 +250,7 @@ class Zoom(AbstractSearch[Y, _FnInfo, FunctionInfo.EvalGrad, ZoomState]):
     min_stepsize: float = 1e-6
     line_search_max_steps: int = 30
     verbose: frozenset[str] = frozenset()
+    scale_first_step: bool = False
     _needs_grad_at_y_eval: ClassVar[bool] = True
     info_needed_at_y_eval: ClassVar[type] = FunctionInfo.EvalGrad
 
@@ -941,6 +945,19 @@ class Zoom(AbstractSearch[Y, _FnInfo, FunctionInfo.EvalGrad, ZoomState]):
             self.propose_stepsize(state),
         )
 
+        # Optionally, the first line search of a run starts from 1 / ||grad f(y0)||_2
+        # instead of 1, so that with the first direction -grad f(y0) (H0 = I) the first
+        # trial step has length 1. `first_step` is the fake step at y0, which is always
+        # accepted, so the safe-stepsize logic below does not change this proposal.
+        if self.scale_first_step:
+            grad0 = f_eval_info.grad
+            gnorm = jnp.sqrt(
+                sum(jnp.sum(g**2) for g in jax.tree_util.tree_leaves(grad0))
+            )
+            scaled = jnp.minimum(self.max_stepsize, 1.0 / gnorm)
+            scaled = jnp.where(jnp.isfinite(scaled), scaled, self.max_stepsize)
+            proposed_stepsize = jnp.where(first_step, scaled, proposed_stepsize)
+
         # if we failed on the current iteration (so failed but didn't accept yet)
         # and the safe stepsize is valid
         # then try backpedaling to the safe step
@@ -1028,4 +1045,11 @@ Zoom.__init__.__doc__ = """**Arguments:**
     - `min_stepsize`: If the initial stepsize would be smaller than this smallest
         allowed stepsize, reset it to `max_stepsize`.
     - `line_search_max_steps`: Maximum number of linesearch iterations.
+    - `scale_first_step`: If `True`, the first line search of a run starts from the
+        step size `min(max_stepsize, 1 / ||grad f(y0)||_2)` instead of the one given by
+        `initial_guess_strategy`, so that the first trial step has length at most 1
+        when the first direction is `-grad f(y0)` (initial approximation the identity).
+        Useful when the gradient at the starting point is very large. Only the first
+        trial step is scaled: solvers that do not rescale their approximation (BFGS,
+        DFP) can meet the same problem in later searches. Default `False`.
 """

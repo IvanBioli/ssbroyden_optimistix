@@ -84,7 +84,7 @@ def metrics(params):
     return {"test_rel_l2": jnp.mean(rel)}
 
 
-results = benchmark(neural_methods(adam_lr=1e-3, adam_iters=1000), problem.loss, params0,
+results = benchmark(neural_methods(adam_lr=1e-3, adam_iters=1000, names=args.methods), problem.loss, params0,
                     max_time=max_time, log_every=1 if args.quick else 50, metrics=metrics, only=args.methods)
 save("deeponet_diffusion_reaction", {
     "problem": "DeepONet, diffusion-reaction",

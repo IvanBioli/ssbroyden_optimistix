@@ -83,7 +83,7 @@ def metrics(params):
             "l2_p": p_err}
 
 
-methods = neural_methods(adam_lr=1e-3, adam_iters=1000)
+methods = neural_methods(adam_lr=1e-3, adam_iters=1000, names=args.methods)
 try:
     import randngd
 

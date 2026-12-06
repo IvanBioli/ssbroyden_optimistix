@@ -13,7 +13,8 @@ units for training, 20 samples of 20 time units for validation, 10 samples of 40
 units for testing) follow the JAX port of that test case; Adam runs 1,000 iterations
 with learning rate 1e-2 before the quasi-Newton stage, as there. Every method runs for
 the whole budget; the errors reported (make_figures.py) are those of the logged
-parameters with the lowest validation NRMSE of the velocity (on all grid points, as
+parameters selected by the validation NRMSE of the velocity (_select.py: the lowest
+maximum over the point and the 5 logs on each side; on all grid points, as
 the test error; the reference script evaluates its validation loss on 200 random
 points per sample and time).
 
@@ -33,7 +34,7 @@ import numpy as np
 import ssbroyden_optimistix  # noqa: F401  (enables float64)
 from ssbroyden_optimistix import sciml
 
-from _common import LDNET_METHODS, benchmark, neural_methods, parser, save
+from _common import benchmark, neural_methods, parser, save
 from _zenodo import fetch_many, load_npy_dict
 
 SHA256 = {
@@ -134,7 +135,7 @@ def metrics(q):
     return {f"{k}_nrmse": nrmse(q, *v) for k, v in sets.items()}
 
 
-methods = neural_methods(adam_lr=1e-2, adam_iters=1000, names=LDNET_METHODS)
+methods = neural_methods(adam_lr=1e-2, adam_iters=1000, names=args.methods)
 results = benchmark(methods, problem.loss, params0, max_time=max_time,
                     log_every=1 if args.quick else 50, metrics=metrics, only=args.methods, select="val_nrmse")
 save("ldnet_ns", {

@@ -1,21 +1,37 @@
 """Figures, tables and numbers of the paper, from the example results.
 
-    python examples/make_figures.py [--results DIR] [--out DIR]
+    python examples/make_figures.py [--results DIR] [--extra-results DIR ...] [--out DIR]
+                                    [--png]
 
 reads <results>/<example>/seed<k>.json (default: $SSB_RESULTS_DIR or examples/results)
-and writes to <out> (default examples/figures):
-- fig_pinn.pdf, fig_deeponet.pdf, fig_ldnet.pdf
+and writes to <out> (default examples/figures). With --extra-results (repeatable), the
+methods of <DIR>/<example>/seed<k>.json are added to those of the same example and seed
+(same problem, sizes and budget; a method present in both stops the script), e.g. the
+BFGS and L-BFGS of Optimistix run with optx_baselines.py. Outputs:
+- fig_motivation.pdf       Poisson PINN: error of Adam alone and of Adam followed by
+                           BFGS and by SSBroyden, one panel (median and percentile band);
+- fig_pinn.pdf, fig_deeponet.pdf, fig_ldnet.pdf (and .png with --png)
                            error against time (median over the seeds, band between
                            the 25th and 75th percentiles), one panel per example;
 - table_pinn.tex, table_deeponet.tex, table_ldnet.tex
-                           final error, median [25th, 75th percentile] over the seeds;
-- table_test_functions.tex iterations and evaluations on the More-Garbow-Hillstrom set;
+                           final error, median over the seeds and, in parentheses,
+                           the interquartile range; in bold, per example, the method
+                           with the lowest median and those whose percentile range
+                           overlaps with its range (25th percentile not above its 75th);
+- table_test_functions.tex iterations and evaluations on the More-Garbow-Hillstrom set
+                           ($^\ast$: Zoom with scale_first_step=True on that problem;
+                           $^\dagger$: backtracking Armijo search instead of Zoom for
+                           the solvers of the package; $^\ddagger$: the run stopped at
+                           a stationary point with a larger f than the best one);
 - numbers.tex              \\newcommand macros for every number quoted in the text.
 Percentiles use numpy's default (linear interpolation between the sorted seeds).
-LDNet errors are those of the parameters with the lowest validation error so far
-(val_nrmse, among the logged parameters; see SELECT): at time t, the test error of the
-logged parameters with the lowest validation error up to t; in the table, up to the end
-of the run. Missing result files are skipped.
+LDNet errors are those of the logged parameters selected by the validation error
+(val_nrmse; see SELECT and _select.py): the point i with the lowest maximum of the
+validation error over the logs i - 5, ..., i + 5; at time t, among the logs up to t
+(windows cut at t); in the table, at the end of the run. Missing result files are skipped. Only the methods of STYLE are shown: Adam,
+the quasi-Newton methods after Adam and NGD; the quasi-Newton methods from the initial
+parameters ("SSBroyden", "BFGS", ...), if present in the results, are left out. Legends
+and tables show the methods after Adam without "Adam + " (see display_name).
 """
 
 import argparse
@@ -23,14 +39,17 @@ import json
 import os
 
 import matplotlib
+import matplotlib.lines  # noqa: F401
 import matplotlib.ticker  # noqa: F401
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from _select import running_selection  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.environ.get("SSB_RESULTS_DIR", os.path.join(HERE, "results"))
+EXTRA = []  # further results folders whose methods are added (--extra-results)
 
 # MATLAB's "gem12" colour order (the default since R2025a).
 MATLAB_GEM12 = [
@@ -39,25 +58,40 @@ MATLAB_GEM12 = [
     (0.8190, 0.0150, 0.5450), (1.0000, 0.8390, 0.0390), (0.3960, 0.5090, 0.9920),
     (1.0000, 0.2700, 0.2270), (0.0000, 0.6390, 0.6390), (0.7960, 0.5170, 0.3640),
 ]
-# Colour and marker = the method (the quasi-Newton update, or Adam, or NGD); line
-# style = where it starts: solid from the initial parameters, dashed after Adam. The
-# order is that of the tables; the legend has one column per method (LEGEND_COLUMNS),
-# from the initial parameters above and after Adam below.
+# Colour and marker = the method (the quasi-Newton update, or Adam, or NGD). All
+# quasi-Newton methods start after Adam; those of Optimistix are dashed, with hollow
+# markers. The order is that of the tables; the legend has the columns of
+# LEGEND_COLUMNS (LEGEND_COLUMNS_OPTX with the methods of Optimistix).
 _SSB, _BFGS, _LBFGS = MATLAB_GEM12[1], MATLAB_GEM12[8], MATLAB_GEM12[4]
+_OBFGS, _OLBFGS = MATLAB_GEM12[3], MATLAB_GEM12[10]  # BFGS, L-BFGS of Optimistix
 _ADAM = (0.45, 0.45, 0.45)
+_DASHED = (0, (4, 1.5))
 STYLE = {
-    "SSBroyden": dict(color=_SSB, ls="-", marker="v"),
-    "BFGS": dict(color=_BFGS, ls="-", marker="s"),
-    "L-BFGS": dict(color=_LBFGS, ls="-", marker="D"),
     "Adam": dict(color=_ADAM, ls="-", marker=None),
-    "Adam + BFGS": dict(color=_BFGS, ls=(0, (4, 1.5)), marker="s"),
-    "Adam + SSBroyden": dict(color=_SSB, ls=(0, (4, 1.5)), marker="v"),
-    "Adam + L-BFGS": dict(color=_LBFGS, ls=(0, (4, 1.5)), marker="D"),
+    "Adam + BFGS": dict(color=_BFGS, ls="-", marker="s"),
+    "Adam + SSBroyden": dict(color=_SSB, ls="-", marker="v"),
+    "Adam + L-BFGS": dict(color=_LBFGS, ls="-", marker="D"),
+    "Adam + BFGS (Optimistix)": dict(color=_OBFGS, ls=_DASHED, marker="^"),
+    "Adam + L-BFGS (Optimistix)": dict(color=_OLBFGS, ls=_DASHED, marker="P"),
     "NGD (randngd)": dict(color=(0.0, 0.0, 0.0), ls="-", marker="o"),
 }
 ORDER = list(STYLE)
-LEGEND_COLUMNS = [("BFGS", "Adam + BFGS"), ("SSBroyden", "Adam + SSBroyden"),
-                  ("L-BFGS", "Adam + L-BFGS"), ("Adam", "NGD (randngd)")]
+LEGEND_COLUMNS = [("Adam + SSBroyden", "Adam + BFGS"), ("Adam + L-BFGS", "Adam"),
+                  ("NGD (randngd)",)]
+# with the methods of Optimistix: each below the package's method of the same name
+LEGEND_COLUMNS_OPTX = [
+    ("Adam + SSBroyden", "Adam", "NGD (randngd)"),
+    ("Adam + BFGS", "Adam + BFGS (Optimistix)"),
+    ("Adam + L-BFGS", "Adam + L-BFGS (Optimistix)")]
+
+
+
+def display_name(name):
+    """Name shown in legends and tables: the quasi-Newton methods all run after Adam, so
+    "Adam + BFGS" is shown as "BFGS" (and "Adam + BFGS (Optimistix)" as
+    "BFGS (Optimistix)"); the result files and the macros keep the full names."""
+    return name.removeprefix("Adam + ")
+
 
 # Figures at the width of the paper's text (elsarticle, preprint, 12pt: 390 pt), in
 # its font (Computer Modern through LaTeX if available, else matplotlib's own).
@@ -96,11 +130,11 @@ def load(name):
 
 
 def fmt_sci(x, digits=1):
-    """1.2e-05 -> 1.2 \\times 10^{-5} (LaTeX, math mode)."""
+    """1.2e-05 -> 1.2 \\cdot 10^{-5} (LaTeX, math mode)."""
     if x is None or not np.isfinite(x):
         return "--"
     m, e = f"{x:.{digits}e}".split("e")
-    return m if int(e) == 0 else f"{m} \\times 10^{{{int(e)}}}"
+    return m if int(e) == 0 else f"{m} \\cdot 10^{{{int(e)}}}"
 
 
 def fmt_int(n):
@@ -116,33 +150,29 @@ FAMILIES = {  # family -> [(result folder, macro tag, panel title)], metric key,
                   ("deeponet_diffusion_reaction", "DiffReac", "Diffusion-reaction")],
                  "test_rel_l2", r"test relative $L^2$ error"),
     "ldnet": ([("ldnet_adr", "Adr", "ADR (test case 1a)"),
-               ("ldnet_ap", "Ap", "Action potential (test case 3)"),
-               ("ldnet_ns", "Ns", "Cavity flow (test case 2)")],
+               ("ldnet_ns", "Ns", "Cavity flow (test case 2)"),
+               ("ldnet_reentry", "Reentry", "Reentry (test case 4)")],
               "test_nrmse", "test NRMSE"),
 }
 
 
-# Families whose errors are those of the parameters with the lowest validation error
-# so far (among the logged ones) instead of the current parameters: family -> key of
-# the validation metric, with the same definition as the test metric.
+# Families whose errors are those of the parameters selected by a validation metric
+# (among the logged ones, see _select.py) instead of the current parameters: family ->
+# key of the validation metric, with the same definition as the test metric.
 SELECT = {"ldnet": "val_nrmse"}
 _warned = set()
 
 
 def selected(history, key, select):
     """Values of `key` along the logs; with `select`, at each log the value of `key` at
-    the log with the lowest `select` so far (non-finite values never selected)."""
+    the log selected by `select` among the logs so far (_select.running_selection)."""
     v = np.array([m.get(key, np.nan) for m in history["metrics"]], dtype=float)
     if select is None:
         return v
     s = np.array([m.get(select, np.nan) for m in history["metrics"]], dtype=float)
     if np.all(np.isnan(s)):
         return None
-    s = np.where(np.isfinite(s), s, np.inf)
-    best = np.zeros(len(s), dtype=int)
-    for k in range(1, len(s)):
-        best[k] = k if s[k] < s[best[k - 1]] else best[k - 1]
-    return v[best]
+    return v[running_selection(s)]
 
 
 def values(res, key, select, where):
@@ -158,23 +188,45 @@ def values(res, key, select, where):
     return v
 
 
-def load_seeds(name):
-    """All results/<name>/seed*.json, sorted by seed."""
-    folder = os.path.join(RESULTS, name)
-    if not os.path.isdir(folder):
-        print(f"missing {folder}: skipped")
-        return []
+def _read_seeds(folder):
     runs = []
     for f in os.listdir(folder):
         if f.startswith("seed") and f.endswith(".json"):
             with open(os.path.join(folder, f)) as fh:
                 runs.append(json.load(fh))
-    return sorted(runs, key=lambda r: r["seed"])
+    return runs
+
+
+def load_seeds(name):
+    """All results/<name>/seed*.json, sorted by seed, with the methods of the same
+    example and seed in the EXTRA folders added."""
+    folder = os.path.join(RESULTS, name)
+    if not os.path.isdir(folder):
+        print(f"missing {folder}: skipped")
+        return []
+    runs = {r["seed"]: r for r in _read_seeds(folder)}
+    for extra in EXTRA:
+        if not os.path.isdir(os.path.join(extra, name)):
+            continue
+        for e in _read_seeds(os.path.join(extra, name)):
+            r = runs.get(e["seed"])
+            if r is None:
+                continue
+            for k in ("problem", "num_params", "max_time", "seed"):
+                if r.get(k) != e.get(k):
+                    raise SystemExit(f"{extra}/{name}/seed{e['seed']}: {k} {e.get(k)!r} "
+                                     f"differs from {r.get(k)!r} in {folder}")
+            for m, res in e["results"].items():
+                if m in r["results"]:
+                    raise SystemExit(f"{name}/seed{e['seed']}: {m!r} in both {folder} "
+                                     f"and {extra}")
+                r["results"][m] = {"environment": e["environment"], **res}
+    return [runs[k] for k in sorted(runs)]
 
 
 def macro(name):
-    return (name.replace(" + ", "Then").replace(" (randngd)", "").replace("-", "")
-            .replace(" ", ""))
+    return (name.replace(" + ", "Then").replace(" (randngd)", "")
+            .replace(" (Optimistix)", "Optimistix").replace("-", "").replace(" ", ""))
 
 
 def curve(history, v, grid):
@@ -185,13 +237,13 @@ def curve(history, v, grid):
 
 
 def _sci_tick(v, _pos):
-    """Tick label m x 10^e (m = 1 is written 10^e)."""
+    """Tick label m . 10^e (m = 1 is written 10^e)."""
     e = int(np.floor(np.log10(v) + 1e-9))
     m = round(v / 10.0**e)
-    return f"$10^{{{e}}}$" if m == 1 else f"${m} \\times 10^{{{e}}}$"
+    return f"$10^{{{e}}}$" if m == 1 else f"${m} \\cdot 10^{{{e}}}$"
 
 
-def figure_family(out, family):
+def figure_family(out, family, png=False):
     examples, key, label = FAMILIES[family]
     select = SELECT.get(family)
     data = [(load_seeds(name), title) for name, _tag, title in examples]
@@ -199,7 +251,12 @@ def figure_family(out, family):
     if not data:
         return
     _style()
-    fig, axes = plt.subplots(1, len(data), figsize=(TEXT_WIDTH, 2.3), squeeze=False)
+    optx_shown = any("(Optimistix)" in m for runs, _t in data for r in runs
+                     for m in r["results"])
+    layout = LEGEND_COLUMNS_OPTX if optx_shown else LEGEND_COLUMNS
+    rows = max(len(c) for c in layout)
+    height = 2.3 + 0.3 * (rows - 2)  # 0.15 in per extra legend row
+    fig, axes = plt.subplots(1, len(data), figsize=(TEXT_WIDTH, height), squeeze=False)
     shown = []
     for j, (runs, title) in enumerate(data):
         ax = axes[0, j]
@@ -222,7 +279,7 @@ def figure_family(out, family):
                 # cover each other where the curves overlap
                 ax.semilogy(grid, med, color=st["color"], ls=st["ls"], marker=st["marker"],
                             markevery=(8 + 6 * k, 64), markerfacecolor="white"
-                            if name.startswith("Adam +") else st["color"],
+                            if "(Optimistix)" in name else st["color"],
                             markeredgewidth=0.8, zorder=3, label=name)
             if name not in shown:
                 shown.append(name)
@@ -244,20 +301,88 @@ def figure_family(out, family):
     for ax in axes[0]:
         for h, lab in zip(*ax.get_legend_handles_labels()):
             hl.setdefault(lab, h)
-    cols = [[n for n in pair if n in hl] for pair in LEGEND_COLUMNS]
+    cols = [[n for n in col if n in hl] for col in layout]
     cols = [c for c in cols if c]
-    names = [n for c in cols for n in c]
-    fig.legend([hl[n] for n in names], names, loc="lower center", ncol=len(cols),
+    nrows = max(len(c) for c in cols)
+    blank = matplotlib.lines.Line2D([], [], alpha=0.0)
+    handles, names = [], []
+    for c in cols:  # pad the columns to the same length (legends fill column-wise)
+        handles += [hl[n] for n in c] + [blank] * (nrows - len(c))
+        names += c + [""] * (nrows - len(c))
+    fig.legend(handles, [display_name(n) for n in names], loc="lower center", ncol=len(cols),
                handlelength=2.2, handletextpad=0.5, columnspacing=1.0,
                bbox_to_anchor=(0.5, 0.0))
-    fig.tight_layout(rect=(0, 0.155, 1, 1), w_pad=0.6)
+    fig.tight_layout(rect=(0, (0.357 + 0.15 * (nrows - 2)) / height, 1, 1), w_pad=0.6)
     fig.savefig(os.path.join(out, f"fig_{family}.pdf"))
+    if png:
+        fig.savefig(os.path.join(out, f"fig_{family}.png"), dpi=200, facecolor="white")
+    plt.close(fig)
+
+
+def _bold(stats):
+    """Methods to set in bold among {name: (median, q1, q3)}: the one with the lowest
+    median and those whose [q1, q3] overlaps with its [q1, q3] (their median is not
+    lower, so their q3 is above its q1: overlap means their q1 <= its q3)."""
+    if not stats:
+        return set()
+    best = min(stats, key=lambda n: stats[n][0])
+    return {n for n, (_m, q1, _q3) in stats.items() if q1 <= stats[best][2]}
+
+
+def _cell(med, q1, q3, n, bold):
+    """Median, and the interquartile range q3 - q1 in parentheses (smaller) if there is
+    more than one seed."""
+    b = r"\boldmath" if bold else ""
+    top = f"{{{b}${fmt_sci(med)}$}}"
+    if n < 2:
+        return top
+    return top + f" {{\\scriptsize{b} $({fmt_sci(q3 - q1)})$}}"
+
+
+def figure_motivation(out, png=False, name="poisson_pinn",
+                      methods=("Adam", "Adam + BFGS", "Adam + SSBroyden")):
+    """One panel: the error of Adam alone and of Adam followed by BFGS and by SSBroyden
+    on one PINN example, median over the seeds and band between the 25th and 75th
+    percentiles (for the introduction of the paper)."""
+    runs = load_seeds(name)
+    if not runs or not all(any(m in r["results"] for r in runs) for m in methods):
+        return
+    examples, key, label = FAMILIES["pinn"]
+    title = next(t for n, _tag, t in examples if n == name)
+    _style()
+    height = 2.75
+    fig, ax = plt.subplots(figsize=(0.5 * TEXT_WIDTH, height))
+    grid = np.linspace(0.0, runs[0]["max_time"], 400)
+    for k, m in enumerate(methods):
+        c = np.array([curve(r["results"][m]["history"], values(r["results"][m], key, None, title),
+                            grid) for r in runs if m in r["results"]])
+        st = STYLE[m]
+        with np.errstate(all="ignore"):
+            if len(c) > 1:
+                ax.fill_between(grid, np.nanpercentile(c, 25, 0), np.nanpercentile(c, 75, 0),
+                                color=st["color"], alpha=0.13, lw=0, zorder=1)
+            ax.semilogy(grid, np.nanmedian(c, 0), color=st["color"], ls=st["ls"],
+                        marker=st["marker"], markevery=(8 + 6 * k, 64), markeredgewidth=0.8,
+                        zorder=3, label=m if m == "Adam" else f"Adam, then {display_name(m)}")
+    ax.set_xlabel("time (s)")
+    ax.set_ylabel(label)
+    ax.set_xlim(0, runs[0]["max_time"])
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(100))
+    ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(numticks=6))
+    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=1,
+               handlelength=2.2, handletextpad=0.5, bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.55 / height, 1, 1))  # room for the legend below
+    fig.savefig(os.path.join(out, "fig_motivation.pdf"))
+    if png:
+        fig.savefig(os.path.join(out, "fig_motivation.png"), dpi=200, facecolor="white")
     plt.close(fig)
 
 
 def table_family(out, family, numbers):
-    """Median final error over the seeds, with [25th, 75th percentile], per method and
-    example."""
+    """Median final error over the seeds and, in parentheses, the interquartile range
+    (75th minus 25th percentile), per method and example; in bold the best per example (see
+    _bold)."""
     examples, key, _label = FAMILIES[family]
     select = SELECT.get(family)
     data = [(load_seeds(name), tag, title) for name, tag, title in examples]
@@ -267,32 +392,29 @@ def table_family(out, family, numbers):
     lines = [r"\begin{tabular}{l" + "c" * len(data) + "}", r"\toprule",
              "Method & " + " & ".join(title for _r, _t, title in data) + r" \\",
              r"\midrule"]
-    for name in ORDER:
-        if not any(name in r["results"] for runs, *_ in data for r in runs):
-            continue
-        cells = []
-        for runs, tag, _title in data:
-            vals = [values(r["results"][name], key, select, _title)[-1]
+    shown = [n for n in ORDER if any(n in r["results"] for runs, *_ in data for r in runs)]
+    stats = []  # per example: {name: (median, q1, q3, number of seeds)}
+    for runs, tag, title in data:
+        st = {}
+        for name in shown:
+            vals = [values(r["results"][name], key, select, title)[-1]
                     for r in runs if name in r["results"]]
             if not vals:
-                cells.append("--")
                 continue
-            med, lo, hi = np.median(vals), np.min(vals), np.max(vals)
-            q1, q3 = np.percentile(vals, 25), np.percentile(vals, 75)
-            cell = f"${fmt_sci(med)}$"
-            if len(vals) > 1:
-                cell += rf" {{\scriptsize $[{fmt_sci(q1)}, {fmt_sci(q3)}]$}}"
-            cells.append(cell)
+            st[name] = (np.median(vals), np.percentile(vals, 25), np.percentile(vals, 75),
+                        len(vals))
             m = macro(name)
             its = [r["results"][name]["num_iters"] for r in runs if name in r["results"]]
             evs = [r["results"][name]["num_steps"] / max(r["results"][name]["num_iters"], 1)
                    for r in runs if name in r["results"]]
             loss = [r["results"][name]["final_loss"] for r in runs if name in r["results"]]
+            med, q1, q3 = st[name][:3]
             numbers[f"{tag}{m}Err"] = f"${fmt_sci(med)}$"
-            numbers[f"{tag}{m}ErrMin"] = f"${fmt_sci(lo)}$"
-            numbers[f"{tag}{m}ErrMax"] = f"${fmt_sci(hi)}$"
+            numbers[f"{tag}{m}ErrMin"] = f"${fmt_sci(np.min(vals))}$"
+            numbers[f"{tag}{m}ErrMax"] = f"${fmt_sci(np.max(vals))}$"
             numbers[f"{tag}{m}ErrLowerQuartile"] = f"${fmt_sci(q1)}$"
             numbers[f"{tag}{m}ErrUpperQuartile"] = f"${fmt_sci(q3)}$"
+            numbers[f"{tag}{m}ErrIQR"] = f"${fmt_sci(q3 - q1)}$"
             numbers[f"{tag}{m}Iters"] = fmt_int(np.median(its))
             numbers[f"{tag}{m}EvalsPerIter"] = f"{np.median(evs):.1f}"
             numbers[f"{tag}{m}Loss"] = f"${fmt_sci(np.median(loss))}$"
@@ -303,7 +425,13 @@ def table_family(out, family, numbers):
                     for r in runs if name in r["results"]]
             numbers[f"{tag}{m}ErrBestMax"] = f"${fmt_sci(np.max(best))}$"
             numbers[f"{tag}{m}GrewTenfold"] = str(sum(v > 10 * b for v, b in zip(vals, best)))
-        lines.append(f"{name} & " + " & ".join(cells) + r" \\")
+        stats.append(st)
+    bold = [_bold({n: v[:3] for n, v in st.items()}) for st in stats]
+    for name in shown:
+        cells = [_cell(*st[name], name in b) if name in st else "--"
+                 for st, b in zip(stats, bold)]
+        lines.append(f"{display_name(name)} & "
+                     + " & ".join(cells) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     with open(os.path.join(out, f"table_{family}.tex"), "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -321,28 +449,41 @@ def table_family(out, family, numbers):
         numbers["OptimistixVersion"] = r["environment"]["optimistix"]
 
 
+def _two_lines(name):
+    """Column header: "BFGS (Optimistix)" on two lines, to keep the table narrow."""
+    if " (" not in name:
+        return name
+    head, tail = name.split(" (", 1)
+    return r"\begin{tabular}[b]{@{}r@{}}" + head + r"\\(" + tail + r"\end{tabular}"
+
+
 def table_test_functions(out, numbers):
     res = load("test_functions")
     if res is None:
         return
     solvers = list(next(iter(res["results"].values()))["solvers"])
     lines = [r"\begin{tabular}{lr" + "r" * len(solvers) + "}", r"\toprule",
-             "Problem & $n$ & " + " & ".join(solvers) + r" \\", r"\midrule"]
+             "Problem & $n$ & " + " & ".join(_two_lines(n) for n in solvers) + r" \\",
+             r"\midrule"]
     fails = other = 0
     for name, p in res["results"].items():
         best = min(s["final_f"] for s in p["solvers"].values() if s["converged"])
         cells = []
-        for s in p["solvers"].values():
+        for sname, s in p["solvers"].items():
             if not s["converged"]:
                 cells.append("--")
                 fails += 1
                 continue
-            mark = ""
+            marks = []
+            if p.get("armijo") and "(Optimistix)" not in sname:
+                marks.append(r"\dagger")
             if s["final_f"] > best + 1e-6 * max(1.0, abs(best)):
-                mark = r"$^\dagger$"
+                marks.append(r"\ddagger")
                 other += 1
+            mark = f"$^{{{','.join(marks)}}}$" if marks else ""
             cells.append(f"{s['num_iters']}/{s['num_steps']}{mark}")
-        lines.append(f"{name} & {p['n']} & " + " & ".join(cells) + r" \\")
+        label = name + (r"$^\ast$" if p.get("scale_first_step") else "")
+        lines.append(f"{label} & {p['n']} & " + " & ".join(cells) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     with open(os.path.join(out, "table_test_functions.tex"), "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -350,6 +491,9 @@ def table_test_functions(out, numbers):
     numbers["TfMaxIter"] = fmt_int(res["maxiter"])
     numbers["TfFails"] = str(fails)
     numbers["TfOtherStationary"] = str(other)
+    numbers["TfArmijo"] = str(sum(bool(p.get("armijo")) for p in res["results"].values()))
+    numbers["TfScaledFirstStep"] = str(
+        sum(bool(p.get("scale_first_step")) for p in res["results"].values()))
 
 
 def check_environments():
@@ -379,15 +523,21 @@ def main():
     global RESULTS
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--results", default=RESULTS)
+    p.add_argument("--extra-results", action="append", default=[], metavar="DIR",
+                   help="add the methods of DIR/<example>/seed<k>.json (repeatable)")
     p.add_argument("--out", default=os.path.join(HERE, "figures"))
+    p.add_argument("--png", action="store_true",
+                   help="also write the figures as PNG (200 dpi), e.g. for a README")
     args = p.parse_args()
     RESULTS, out = args.results, args.out
+    EXTRA[:] = args.extra_results
     os.makedirs(out, exist_ok=True)
     check_environments()
     numbers = {}
     for family in FAMILIES:
-        figure_family(out, family)
+        figure_family(out, family, png=args.png)
         table_family(out, family, numbers)
+    figure_motivation(out, png=args.png)
     table_test_functions(out, numbers)
     with open(os.path.join(out, "numbers.tex"), "w") as f:
         f.write("% Generated by examples/make_figures.py; do not edit.\n")

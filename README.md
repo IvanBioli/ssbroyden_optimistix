@@ -21,14 +21,18 @@ models, ...), and `jit`/`vmap` through it as usual.
 
 Use it when you need to push a loss to **high accuracy**, and first-order methods
 (Adam & co.) stall: curve fitting and parameter estimation, calibration of physical
-models, training neural networks for PDEs, operators and surrogate models. On these
-problems the self-scaled updates often reach a far lower loss than plain BFGS for the
-same number of iterations:
+models, training neural networks for PDEs, operators and surrogate models. In the PINN
+examples of this repository, with the same time budget for every method and both run
+after Adam, SSBroyden ended at relative errors one to two orders of magnitude below
+those of BFGS (median 5.2e-7 against 2.3e-5 on the Poisson problem):
 
-![Loss and error of BFGS, SSBFGS, Broyden and SSBroyden on a neural network solving the 3D Poisson equation](https://raw.githubusercontent.com/IvanBioli/ssbroyden_optimistix/main/example_output.png)
+![Relative L2 error against time of BFGS, SSBroyden, L-BFGS, Adam and natural gradient descent on three PINNs](https://raw.githubusercontent.com/IvanBioli/ssbroyden_optimistix/main/docs/fig_pinn.png)
 
-<sub>Neural network solving the 3D Poisson equation, 10,000 iterations; reproduce with
-[`example.py`](https://github.com/IvanBioli/ssbroyden_optimistix/blob/main/example.py).</sub>
+<sub>PINNs for the 3D Poisson equation, the heat equation in 3+1 dimensions and the
+Kovasznay flow: relative L2 error against wall-clock time (without compilation), 360 s
+per method on one NVIDIA GeForce RTX 4090 GPU, median over 10 seeds and band between the
+25th and 75th percentiles. The quasi-Newton methods run after 1000 Adam iterations.
+Details and the other examples: [Examples](#examples).</sub>
 
 ## Quick start
 
@@ -88,8 +92,8 @@ res.params, res.num_iters, res.final_loss
 ```
 
 [`example.py`](https://github.com/IvanBioli/ssbroyden_optimistix/blob/main/example.py)
-is a complete script (neural network for the 3D Poisson equation, four solvers
-compared, the plot above).
+is a complete script (neural network for the 3D Poisson equation; BFGS, SSBFGS,
+Broyden and SSBroyden for 10,000 iterations).
 
 ### Training loop
 
@@ -110,6 +114,30 @@ res.history.iteration, res.history.time, res.history.loss, res.history.metrics
 
 Every Optimistix minimiser works with `run`; Optax optimisers, wrapped in
 `optx.OptaxMinimiser`, count every step as an iteration.
+
+A stage does not have to run for a fixed number of iterations: a callback that returns
+`contrib.NEXT_STAGE` ends the current stage, and the next solver starts from the
+current parameters (returning `True` still stops the whole sequence; in the last stage,
+`NEXT_STAGE` ends the run). The criterion can be anything computed in Python, e.g. a
+stagnating loss or a file written by another process:
+
+```python
+from ssbroyden_optimistix.contrib import NEXT_STAGE
+
+class Plateau:  # next stage when the loss has not decreased by 1% in 500 iterations
+    def __init__(self):
+        self.best, self.since = float("inf"), 0
+
+    def __call__(self, it, params, state, loss):
+        if loss < 0.99 * self.best:
+            self.best, self.since = loss, 0
+        else:
+            self.since += 1
+        return NEXT_STAGE if self.since >= 500 else False
+
+res = run_stages([(adam, 10**5), (sso.SSBroyden(rtol=0.0, atol=0.0), 10**6)],
+                 lambda p: loss(p, None), params, max_time=300.0, callback=Plateau())
+```
 
 `run` stops when a Zoom line search fails with no step that decreases the loss
 (`res.stop_reason == "linesearch_failed"`, `res.params` the last iterate): the search
@@ -188,21 +216,57 @@ Each script in [`examples/`](https://github.com/IvanBioli/ssbroyden_optimistix/t
 runs on its own, writes its results to `examples/results/<script>/seed<k>.json`
 (`--seed k`, default 0; another folder with `--results-dir` or `SSB_RESULTS_DIR`),
 and takes `--quick` for a short smoke test. Every method gets the same wall-clock
-budget from the same initial parameters; the neural-network examples compare Adam,
-L-BFGS, BFGS and SSBroyden, the quasi-Newton methods both from the initial parameters
-and after Adam. `--methods NAME ...` runs only some of them and adds them to the
-result file of the same seed. `python examples/make_figures.py` makes the figures
-and tables from all the results present (median and 25th-75th percentiles over the seeds).
+budget from the same initial parameters; the neural-network examples compare Adam
+alone with L-BFGS (`history_length=10`), BFGS and SSBroyden of this package run after
+Adam (`"Adam + SSBroyden"`, ...), all with the Zoom line search. `--methods NAME ...`
+runs only some of them and adds them to the result file of the same seed; it also
+accepts `SSBroyden`, `BFGS` and `L-BFGS`, the quasi-Newton methods from the initial
+parameters, which are not run by default. `python examples/make_figures.py` makes the
+figures and tables from all the results present (median and 25th-75th percentiles over
+the seeds; in the tables, the median and the interquartile range, in bold the lowest
+median of each example and the methods whose 25th-75th percentile range overlaps with
+its range; `--png` also writes the figures as
+PNG; `--extra-results DIR` adds the methods of the result files of another folder, for
+the same examples and seeds).
 
 | Script | Problem |
 | --- | --- |
 | `test_functions.py` | unconstrained test problems of Moré, Garbow and Hillstrom (1981) |
 | `poisson_pinn.py`, `heat_pinn.py`, `kovasznay_pinn.py` | PINNs for the 3D Poisson equation, the heat equation in 3+1 dimensions and the Kovasznay flow; also natural gradient descent from randngd |
 | `deeponet_antiderivative.py`, `deeponet_ode.py`, `deeponet_diffusion_reaction.py` | DeepONets for the antiderivative, a nonlinear ODE and a diffusion-reaction equation (problems of Lu et al., 2021) |
-| `ldnet_adr.py`, `ldnet_ap.py`, `ldnet_ns.py` | latent dynamics networks for test cases 1a (advection-diffusion-reaction), 3 (action potential) and 2 (lid-driven cavity) of Regazzoni et al. (2024) (no Adam alone); data downloaded from Zenodo |
+| `ldnet_adr.py`, `ldnet_ns.py`, `ldnet_reentry.py`, `ldnet_ap.py` | latent dynamics networks for test cases 1a (advection-diffusion-reaction), 2 (lid-driven cavity), 4 (reentry, 2D) and 3 (action potential, 1D) of Regazzoni et al. (2024); data downloaded from Zenodo (about 3 GB for test case 4) |
 
 The examples need `pip install "ssbroyden-optimistix[examples]"` (Optax, Matplotlib,
 SciPy); the PINN examples also run natural gradient descent if randngd is installed.
+`test_functions.py` compares SSBroyden, SSBFGS, BFGS and L-BFGS of this package with
+the BFGS and L-BFGS of Optimistix (`optx.BFGS`, `optx.LBFGS`, backtracking Armijo line
+search). On Broyden tridiagonal the solvers of this package also use
+`optx.BacktrackingArmijo()`: with the Zoom search they stop there at a stationary point
+with a larger value of f.
+
+### Results
+
+The figures below show the results of the neural-network examples with version 0.2.1:
+360 s per method on one NVIDIA GeForce RTX 4090 GPU (24 GB), JAX 0.10.2 and Optimistix
+0.1.0, double precision, 10 seeds (`--seed 0` to `9`); median over the seeds and band
+between the 25th and 75th percentiles, against wall-clock time without compilation.
+The quasi-Newton methods run after Adam. Timings depend
+on the hardware and on other jobs running on the machine, and GPU runs are not bitwise
+reproducible, so runs on another machine give similar but not identical curves.
+
+![Test relative L2 error against time on two DeepONet examples](https://raw.githubusercontent.com/IvanBioli/ssbroyden_optimistix/main/docs/fig_deeponet.png)
+
+<sub>DeepONets (`deeponet_antiderivative.py`, `deeponet_diffusion_reaction.py`): test
+relative L2 error, averaged over 1000 test functions.</sub>
+
+![Test NRMSE against time on three LDNet examples](https://raw.githubusercontent.com/IvanBioli/ssbroyden_optimistix/main/docs/fig_ldnet.png)
+
+<sub>LDNets (`ldnet_adr.py`, `ldnet_ns.py`, `ldnet_reentry.py`): test NRMSE of the
+parameters selected among those logged so far (every 5 iterations for ADR, 50 for the
+others) by the validation NRMSE, on the validation samples of the reference scripts of
+Regazzoni et al.: the logged point with the lowest maximum of the validation NRMSE over
+it and the 5 logged points on each side (`examples/_select.py`); the selection does
+not stop the runs.</sub>
 
 ### Reproducing the examples
 
@@ -248,13 +312,29 @@ self-scaled family also takes:
 
 - `alpha`: how the step length entering the update is computed. `"geometric"`
   (default) is exact for any line search; `"search"` uses the step size reported by
-  the line search.
+  the line search, which is the accepted one only with
+  `search=sso.Zoom(initial_guess_strategy="keep")` (any other search raises an error).
 - `initial_scaling`: scale the first update with `τ = h / (1 + aθ)` (default `True`).
 
-`sso.Zoom(initial_guess_strategy="keep" | "increase" | "one")` controls the first
-trial step of each line search: the previous step size, 1.5 times it, or the unit
-step (default since version 0.2, the usual choice for quasi-Newton methods; version
-0.1 used `"keep"`).
+`sso.Zoom` looks for a step size that satisfies the strong Wolfe conditions (Nocedal
+and Wright, *Numerical Optimization*, Alg. 3.6), with `c1=1e-4` (sufficient decrease)
+and `c2=0.9` (curvature); near a minimum it also accepts the approximate decrease
+condition of Hager and Zhang (`c3=1e-6`; `c3=None` turns it off). If no trial step
+satisfies the conditions within `line_search_max_steps` (30), it takes the largest
+trial step that decreases the loss enough, or, if there is none, the step size 0, and
+the approximation is not updated. `sso.Zoom(initial_guess_strategy="keep" |
+"increase" | "one")` controls the first trial step of each line search: the previous
+step size, 1.5 times it, or the unit step (default since version 0.2, the usual
+choice for quasi-Newton methods; version 0.1 used `"keep"`).
+`sso.Zoom(scale_first_step=True)` starts the first line search of a run from
+`1 / ||grad f(x0)||` instead (at most 1), for problems whose gradient at the starting
+point is so large that 30 trials from the unit step find no decrease.
+
+The `BFGS`, `DFP` and `LBFGS` of this package are not those of Optimistix
+(`optx.BFGS`, ...), which use a backtracking Armijo line search: that search enforces
+a sufficient decrease but not the curvature condition on which the updates rely.
+With `search=optx.BacktrackingArmijo()`, the solvers of this package give the same
+iterates as those of Optimistix.
 
 ### Precision
 
@@ -321,12 +401,19 @@ The oracle tests need a checkout of the fork used in the paper (below) at tag
 
 ## Citation
 
-If you use this package, please cite the technical note:
+If you use this package, please cite the paper:
+
+> I. Bioli, M. Mendibe Abarrategi, J. Del Ser, G. Sangalli. *ssbroyden-optimistix: A
+> package for the self-scaled Broyden family of quasi-Newton methods in JAX, for
+> scientific machine learning.* arXiv:2603.10599, 2026.
+> [https://arxiv.org/abs/2603.10599](https://arxiv.org/abs/2603.10599)
 
 ```bibtex
 @misc{bioli2026selfscaledbroydenfamilyquasinewton,
-  title         = {Self-Scaled Broyden Family of Quasi-Newton Methods in {JAX}},
-  author        = {Bioli, Ivan and Mendibe Abarrategi, Mikel},
+  title         = {ssbroyden-optimistix: A package for the self-scaled {Broyden} family
+                   of quasi-{Newton} methods in {JAX}, for scientific machine learning},
+  author        = {Bioli, Ivan and Mendibe Abarrategi, Mikel and Del Ser, Javier and
+                   Sangalli, Giancarlo},
   year          = {2026},
   eprint        = {2603.10599},
   archivePrefix = {arXiv},
@@ -349,7 +436,10 @@ These constructions give bitwise the same iterates (checked by
 `tests/test_oracle_equivalence.py`), up to the first Zoom line search that fails with
 no step decreasing the loss: there the fork accepts the next trial point unchecked,
 while this package stays at the current point since version 0.2 (and `contrib.run`
-stops):
+stops). For the self-scaled methods, also up to the first update in which the computed
+`a = b h - 1` is below machine epsilon: since version 0.2.1 it is raised to machine
+epsilon, as it is >= 0 in exact arithmetic and a negative rounding error made the
+approximation blow up:
 
 ```python
 keep = sso.Zoom(initial_guess_strategy="keep")   # the default of the fork's Zoom

@@ -214,3 +214,39 @@ def test_contrib_run_counts_accepted_steps():
     )
     assert res.num_iters == 15 and seen == list(range(1, 16))
     assert res.num_steps >= res.num_iters
+
+
+@pytest.mark.parametrize(
+    "search",
+    [None, sso.Zoom(), sso.Zoom(initial_guess_strategy="increase"), optx.BacktrackingArmijo()],
+)
+@pytest.mark.parametrize("cls", [sso.SSBroyden, sso.SSBFGS, sso.SSDFP, sso.Broyden])
+def test_alpha_search_needs_zoom_keep(cls, search):
+    """Only Zoom(initial_guess_strategy="keep") reports the accepted step size; other
+    searches report the first trial step of the next search, which made alpha="search"
+    silently wrong (6 of the 9 test problems of examples/test_functions.py failed)."""
+    with pytest.raises(ValueError, match="initial_guess_strategy"):
+        cls(0.0, 0.0, alpha="search", search=search)
+    cls(0.0, 0.0, alpha="search", search=sso.Zoom(initial_guess_strategy="keep"))
+    cls(0.0, 0.0, search=search)  # alpha="geometric" works with any search
+
+
+def test_rounding_of_a_does_not_blow_up_the_approximation():
+    """Penalty I of More, Garbow and Hillstrom (n = 10) with a scaled first step: at the
+    second update a = b h - 1 (>= 0 in exact arithmetic) is computed as -1.1e-16, which
+    before version 0.2.1 gave theta = 2.9e15, tau = 2.4e-16 and an inverse Hessian
+    approximation with eigenvalues up to 2.4e11; the next line search then failed with no
+    decrease. With a raised to machine epsilon SSBroyden converges."""
+    from ssbroyden_optimistix.contrib import run
+
+    def f(x):
+        r = jnp.concatenate([jnp.sqrt(1e-5) * (x - 1), jnp.array([jnp.sum(x**2) - 0.25])])
+        return jnp.sum(r**2)
+
+    grad = jax.jit(jax.grad(f))
+    x0 = jnp.arange(1.0, 11.0)
+    solver = sso.SSBroyden(rtol=0.0, atol=0.0, search=sso.Zoom(scale_first_step=True))
+    res = run(solver, f, x0, maxiter=1000,
+              callback=lambda it, x, st, l: bool(jnp.max(jnp.abs(grad(x))) <= 1e-6))
+    assert res.stop_reason == "callback", (res.stop_reason, res.num_iters, res.final_loss)
+    np.testing.assert_allclose(res.final_loss, 7.0877e-05, rtol=1e-4)

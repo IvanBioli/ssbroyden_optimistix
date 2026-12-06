@@ -55,8 +55,13 @@ class AbstractSSBroydenFamily(AbstractQuasiNewton[Y, Aux, _Hessian, _SSBroydenUp
     ``alpha="geometric"`` takes ``alpha = <s, p> / <p, p>`` for the search direction
     ``p = -H g_k`` (exact for any line search along ``p``); ``alpha="search"`` takes the
     step size reported by the line search, which is the length of the accepted step
-    only for searches that report it (e.g. ``Zoom(initial_guess_strategy="keep")``).
+    only with ``Zoom(initial_guess_strategy="keep")``; other searches report the first
+    trial step of the next search, so ``alpha="search"`` requires that search.
     The B-form computes ``b`` from ``s^T B s`` directly and ignores ``alpha``.
+
+    ``a = b h - 1`` is raised to machine epsilon (``_floor_a``; since version 0.2.1):
+    it is >= 0 in exact arithmetic, and a rounding error that makes it negative made the
+    approximation blow up.
 
     With ``initial_scaling=True`` the first update uses the initial scaling
     ``tau = h / (1 + a theta)``; with ``False`` it is skipped, as in the paper's
@@ -185,7 +190,7 @@ class AbstractSSBroydenFamily(AbstractQuasiNewton[Y, Aux, _Hessian, _SSBroydenUp
                     p = (-(operator.mv(grad_prev) ** ω)).ω
                     alpha_k = tree_dot(y_diff, p) / tree_dot(p, p)
                 bk = -alpha_k * rho * tree_dot(y_diff, grad_prev)
-                ak = bk * hk - 1
+                ak = _floor_a(bk * hk - 1)
                 thetak = self._compute_thetak(ak, bk, hk)
                 tauk = self._compute_tauk(thetak, ak, bk, hk, is_first, N)
                 new_pytree = self._invhessian_update_term(
@@ -202,15 +207,15 @@ class AbstractSSBroydenFamily(AbstractQuasiNewton[Y, Aux, _Hessian, _SSBroydenUp
                 Hy = lx.linear_solve(operator, grad_diff, solver=lx.Cholesky()).value
                 yHy = tree_dot(grad_diff, Hy)
                 hk = yHy * rho
-                ak = bk * hk - 1
+                ak = _floor_a(bk * hk - 1)
                 thetak = self._compute_thetak(ak, bk, hk)
                 tauk = self._compute_tauk(thetak, ak, bk, hk, is_first, N)
                 new_pytree = self._hessian_update_term(
                     operator.pytree, grad_diff, Bs, sBs, rho, thetak, tauk
                 )
 
-            # Keep the old approximation if the update is not finite. (theta is 0/0 when
-            # a = 0 near convergence; with tau = 1 only the theta check catches it.)
+            # Keep the old approximation if the update is not finite (e.g. overflow of
+            # theta or tau; with tau = 1 only the theta check catches it).
             is_finite = jnp.isfinite(rho) & jnp.isfinite(1 / tauk) & jnp.isfinite(thetak)
             new_pytree = jtu.tree_map(
                 lambda new, old: jnp.where(is_finite, new, old),
@@ -309,15 +314,34 @@ class AbstractSSDFP(AbstractSSBroydenFamily[Y, Aux, _Hessian]):
         return ((hessian_pytree**ω - term2**ω) * tauk + term1**ω).ω
 
 
+def _floor_a(ak: Scalar) -> Scalar:
+    """``a = b h - 1`` is >= 0 for an SPD approximation (Cauchy-Schwarz), but rounding
+    can make it slightly negative when it is close to 0 (e.g. when ``H`` is a multiple of
+    the identity). A negative ``a`` of size 1e-16 flips the sign of
+    ``theta^- = (rho^- - 1) / a`` to about +1e15 and ``tau`` to about 1e-16, and the
+    approximation blows up. ``a`` is therefore raised to machine epsilon (not to 0, which
+    would give ``theta^- = 0/0`` when ``h >= 1``)."""
+    return jnp.maximum(ak, jnp.finfo(jnp.result_type(ak)).eps)
+
+
 def _init(self, rtol, atol, norm, use_inverse, verbose, search, alpha, initial_scaling):
     if alpha not in ("geometric", "search"):
         raise ValueError(f"alpha must be 'geometric' or 'search', got {alpha!r}")
+    search = Zoom() if search is None else search
+    if alpha == "search" and not (
+        isinstance(search, Zoom) and search.initial_guess_strategy == "keep"
+    ):
+        raise ValueError(
+            'alpha="search" needs search=Zoom(initial_guess_strategy="keep"): other '
+            "searches report the first trial step of the next search, not the accepted "
+            'step size. Use alpha="geometric" (exact for any search) instead.'
+        )
     self.rtol = rtol
     self.atol = atol
     self.norm = norm
     self.use_inverse = use_inverse
     self.descent = NewtonDescent(linear_solver=lx.Cholesky())
-    self.search = Zoom() if search is None else search
+    self.search = search
     self.verbose = verbose
     self.alpha = alpha
     self.initial_scaling = initial_scaling
@@ -331,7 +355,8 @@ _INIT_DOC = """**Arguments:**
 - `use_inverse`: approximate the inverse Hessian (`True`, default) or the Hessian.
 - `verbose`: frozenset of `"step_size"`, `"loss"`, `"y"`: what to print at each step.
 - `search`: the line search; `None` (default) means `Zoom()`.
-- `alpha`: step length in the H-form update, `"geometric"` (default) or `"search"`;
+- `alpha`: step length in the H-form update, `"geometric"` (default) or `"search"`
+    (only with `search=Zoom(initial_guess_strategy="keep")`, otherwise `ValueError`);
     see `AbstractSSBroydenFamily`.
 - `initial_scaling`: whether the first update uses the initial scaling (default
     `True`).
